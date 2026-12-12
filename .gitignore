@@ -4,3 +4,5 @@ __pycache__/
 runs_demo/
 .venv/
 eval_final_console.log
+eval_pressure_console.log
+eval_pressure20_console.log

@@ -1,6 +1,8 @@
 # Game Event Planning Agent
 
-CSYE 7374 mini project · individual · Student ID ending 94907
+CSYE 7374 mini project and final project · individual · Student ID ending 94907
+
+> **Final project:** see [Final project: checking every ending](#final-project-checking-every-ending) below.
 
 A small AI agent for the live-operations team of a fictional mobile board game similar to mahjong, *Lucky Match* (four-player tables).
 The agent gets a goal, such as "increase revenue" or "increase player participation". It then decides which past-event
@@ -170,4 +172,45 @@ The full records of each earlier run are kept to show how the agent was tested a
 - Participants and non-participants are different kinds of players, so a retention gap is not proof that the event caused it.
 - Four of the six formats have no historical data, so they can only appear as ideas to test later.
 - The input check uses simple keyword and ID matching. It covers the demo cases, but it is not a general language guard.
-- The stability evaluation covers only these four requests; a broader evaluation set is the next step. Missing-information reports are not cross-checked, so a false one can get through (seen once in 32 runs).
+- (Mini project) The stability evaluation covered only four requests, and missing-information reports were not cross-checked. Both are addressed in the final project below.
+
+## Final project: checking every ending
+
+The mini project checked only one of the two endings. In 1 of 32 runs the model got stuck after two refused drafts
+and filed a **false** "data is missing" report, which Python accepted without a check and no person reviewed.
+
+**What changed**
+
+| Change | Where |
+|---|---|
+| Python checks `report_missing_information`: if the request names a goal that a recorded metric measures, the report is refused and the refusal shows the real values for every event. Reports for data the input check knows is missing are marked *confirmed*; reports Python cannot judge are marked *unverified* | `tools.py` (`MEASURABLE_GOALS`, `metrics_for_goal`) |
+| A person reviews missing-information reports too (CONFIRMED_BY_HUMAN / REJECTED_BY_HUMAN) | `agent.py` (`human_review`) |
+| `Toolbox(verify_missing=False)` keeps the mini-project behaviour as a baseline. Prompt, model, tools and data are the same in both versions | `tools.py` |
+| 6 new offline tests (27 total), including a replay of the failed run | `tests/test_agent.py` |
+| 12-request evaluation, v1 vs v2 | `eval_final.py`, `eval_final/` |
+| Pressure test: replay steps 1-11 of the failed run, then let the real model decide | `eval_pressure.py`, `eval_pressure/`, `eval_pressure_steps20/` |
+| Demo for the recording | `demo_failure.py` |
+
+**Results** (qwen3:8b, local Ollama)
+
+| Test | v1 (mini project) | v2 (final project) |
+|---|---|---|
+| 12 requests × 4 runs (1 at T=0, 3 at T=0.6) | 48/48 correct | 48/48 correct |
+| Truly missing data (installs, budget, invites): report accepted | 12/12 (unchecked) | 12/12 (confirmed) |
+| Restart at the failure point, 10 runs, 15 steps | 0/10 correct, 10/10 false report accepted | 9/10 correct, 0 false reports, 1 ran out of steps |
+| Same, 20-step limit (follow-up) | 2/10 correct, 7 false reports, 1 wrong proposal | 6/10 correct, 0 false reports, 4 ran out of steps |
+
+The false report never appeared in normal runs (v1: once in 80 runs overall), so normal accuracy could not improve.
+At the failure point the difference is large: v1 always accepts the false report, v2 refuses it and the model recovers.
+
+```bash
+python tests/test_agent.py        # 27 offline tests
+python demo_failure.py            # failure point: v1 then v2 (about 3 minutes)
+python eval_final.py              # 96 runs (about 3 hours)
+python eval_pressure.py           # 20 runs (about 20 minutes)
+python eval_pressure.py --max-steps 20 --versions v1,v2
+```
+
+**Limitations that remain:** the goal-to-metric map is hand-written English keywords; the model still misreads numbers
+sometimes (the checks contain the damage, they do not fix the model); free-text suggestions such as a price are not checked;
+the data has only two events.
