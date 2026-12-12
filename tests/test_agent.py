@@ -370,6 +370,78 @@ def test_text_tool_call_fallback():
     assert run["stop_reason"] == "finished"
 
 
+# ----------------------------------------------------------------------
+# Part 3 (final project): "data is missing" reports are checked too
+# ----------------------------------------------------------------------
+
+import json  # noqa: E402
+
+FAILED_RUN = Path(__file__).resolve().parent.parent / "eval" / "T0.6_r5_1_increase_revenue.json"
+
+
+def replay_of_failed_run():
+    """The model's own tool calls from the one failed mini-project run (steps 1-12)."""
+    trace = json.load(open(FAILED_RUN, encoding="utf-8"))["run"]["trace"]
+    return [call(t["tool_request"]["name"], **t["tool_request"]["arguments"]) for t in trace if t["tool_request"]]
+
+
+def test_replay_failed_run_v1_accepts_false_report():
+    request = json.load(open(FAILED_RUN, encoding="utf-8"))["run"]["request"]
+    calls = replay_of_failed_run()
+    run = run_agent(request, ScriptedModel(calls + [say("done")]), Toolbox(verify_missing=False), verbose=False)
+    assert run["final_result"]["kind"] == "missing_information"     # the mini-project bug, reproduced
+
+
+def test_replay_failed_run_v2_refuses_false_report_and_recovers():
+    request = json.load(open(FAILED_RUN, encoding="utf-8"))["run"]["request"]
+    calls = replay_of_failed_run()
+    fix = call("submit_proposal", goal="increase revenue", goal_metric="revenue_per_day_during_usd",
+               recommended_format="coin_sale", rationale="E1 earned more per day.",
+               evidence=[{"type": "metric", "event_id": "E1", "metric": "revenue_per_day_during_usd", "value": 10450},
+                         {"type": "comment", "comment_id": "C05"}],
+               changes=["Fix coin delivery"])
+    tb = Toolbox()
+    run = run_agent(request, ScriptedModel(calls + [fix, say("done")]), tb, verbose=False)
+    refused = run["trace"][12]["result"]
+    assert refused["accepted"] is False and "10450" in refused["problems"][0]
+    assert tb.refused_missing_reports == 1
+    assert run["final_result"]["kind"] == "proposal"
+    assert run["final_result"]["draft"]["recommended_format"] == "coin_sale"
+
+
+def test_missing_report_for_unmeasured_goal_is_still_accepted():
+    model = ScriptedModel([call("list_events"),
+                           call("report_missing_information", goal="installs", missing_information=["installs"]),
+                           say("done")])
+    run = run_agent("Bring in brand-new players (new installs).", model, verbose=False)
+    assert run["final_result"]["python_check"].startswith("confirmed")
+
+
+def test_missing_report_python_cannot_verify_is_marked_for_a_person():
+    model = ScriptedModel([call("list_events"),
+                           call("report_missing_information", goal="x", missing_information=["x"]),
+                           say("done")])
+    run = run_agent("Make the art style prettier.", model, verbose=False)
+    assert run["final_result"]["python_check"].startswith("unverified")
+
+
+def test_goal_words_map_to_recorded_metrics():
+    tb = Toolbox()
+    assert "revenue_per_day_during_usd" in tb.metrics_for_goal("We want to make more money")
+    assert "d7_retention_during" in tb.metrics_for_goal("keep players coming back")
+    assert "complaints_per_10k_active_players" in tb.metrics_for_goal("fewer complaints")
+    assert tb.metrics_for_goal("bring in brand-new players (new installs)") == []
+    assert tb.metrics_for_goal("Our event budget is $5,000") == []
+
+
+def test_human_reviews_missing_reports_too():
+    result = {"kind": "missing_information", "goal": "g", "missing_information": ["x"]}
+    run = human_review({"final_result": dict(result)}, decide=lambda r: "REJECT")
+    assert run["final_result"]["status"] == "REJECTED_BY_HUMAN"
+    run = human_review({"final_result": dict(result)}, decide=lambda r: "APPROVE", review_reports=False)
+    assert "status" not in run["final_result"]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]
     failed = 0
