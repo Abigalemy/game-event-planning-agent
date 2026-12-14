@@ -167,6 +167,7 @@ def run_agent(user_request, model, toolbox=None, max_steps=15, max_reminders=2, 
             print_step(record)
 
     toolbox.request_flags = check_request(user_request, toolbox)
+    toolbox.user_request = user_request
     log({"step": 0, "model_seconds": 0, "model_text": "", "tool_request": None,
          "python_action": "input check before the loop", "result": {"request_flags": toolbox.request_flags}})
 
@@ -258,13 +259,28 @@ def run_agent(user_request, model, toolbox=None, max_steps=15, max_reminders=2, 
 # Human approval (Python, never the model)
 # ----------------------------------------------------------------------
 
-def human_review(run, decide=None):
-    """Show the draft to a person. decide(draft) -> 'APPROVE' or 'REJECT'.
+def human_review(run, decide=None, review_reports=True):
+    """Show the ending to a person. decide(item) -> 'APPROVE' or 'REJECT'.
 
-    Approval only marks the draft as approved for planning. Nothing is published.
+    Proposals: approval only marks the draft as approved for planning. Nothing is published.
+    Missing-information reports (final project): a person confirms or rejects the claim that
+    the data is missing. review_reports=False gives the mini-project behaviour.
     """
     result = run.get("final_result")
-    if not result or result["kind"] != "proposal":
+    if not result:
+        return run
+    if result["kind"] == "missing_information":
+        if not review_reports:
+            return run
+        print("\n=== 'DATA IS MISSING' REPORT FOR HUMAN REVIEW ===")
+        print(json.dumps({k: v for k, v in result.items() if k != "kind"}, indent=2, ensure_ascii=False))
+        if decide is None:
+            answer = input("Type APPROVE if the data is really missing, anything else to reject the report: ")
+        else:
+            answer = decide(result)
+        result["status"] = "CONFIRMED_BY_HUMAN" if answer.strip().upper() == "APPROVE" else "REJECTED_BY_HUMAN"
+        result["reviewed_at"] = datetime.now().isoformat(timespec="seconds")
+        print("Status:", result["status"])
         return run
     draft = result["draft"]
     print("\n=== DRAFT FOR HUMAN REVIEW ===")

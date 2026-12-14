@@ -22,6 +22,24 @@ PERIOD_TOTALS = ("revenue_total_during_usd", "unique_participants", "active_play
                  "complaints_total", "first_time_payers")
 
 
+# Final project: goals that the data CAN measure. If the user's request mentions one of these
+# words, a "data is missing" report is checked against these metrics before it is accepted.
+# Found in the mini project: in 1 of 32 runs the model wrongly said revenue data was missing.
+MEASURABLE_GOALS = {
+    "revenue": (("revenue", "money", "sales", "earn", "income", "monetiz", "profit"),
+                ("revenue_per_day_during_usd", "revenue_per_day_change")),
+    "participation": (("particip", "join", "take part", "players in"),
+                      ("participation_rate", "avg_daily_participants")),
+    "retention": (("retention", "retain", "coming back", "come back", "return"),
+                  ("d7_retention_during", "d7_retention_lift")),
+    "matches played": (("match", "play more", "games per"),
+                       ("matches_per_player_per_day_during", "matches_per_player_change")),
+    "complaints": (("complain",), ("complaints_per_10k_active_players",)),
+    "paying players": (("payer", "paying", "pay for", "to pay"), ("payer_rate_during",)),
+    "daily active players": (("daily active", "dau", "active players"), ("avg_dau_during", "dau_change")),
+}
+
+
 def load_data(data_dir=DATA_DIR):
     data_dir = Path(data_dir)
     with open(data_dir / "events.json", encoding="utf-8") as f:
@@ -105,7 +123,9 @@ def values_match(claimed, actual):
 class Toolbox:
     DATA_TOOLS = ("list_events", "get_event_metrics", "compare_events", "search_feedback")
 
-    def __init__(self, data_dir=DATA_DIR, drafts_dir=None):
+    def __init__(self, data_dir=DATA_DIR, drafts_dir=None, verify_missing=True):
+        # verify_missing=False gives the mini-project behaviour (v1), used as the baseline in the evaluation.
+        self.verify_missing = verify_missing
         self.events, self.formats, self.comments = load_data(data_dir)
         self.events_by_id = {e["event_id"]: e for e in self.events}
         self.metrics_by_id = {e["event_id"]: flat_metrics(e) for e in self.events}
@@ -129,6 +149,8 @@ class Toolbox:
         self.data_tools_used = []
         self.errors_seen = []       # tool errors returned during this run (e.g. unknown event E3)
         self.request_flags = []     # problems Python found in the user's request before the loop
+        self.user_request = ""      # the user's words, used to check "data is missing" reports
+        self.refused_missing_reports = 0
         self.final_result = None    # set by submit_proposal or report_missing_information
 
     # ------------------------------------------------------------------
@@ -377,6 +399,15 @@ class Toolbox:
             # "missing data" flags are handled separately: they force report_missing_information
         return missing
 
+    def metrics_for_goal(self, text):
+        """Recorded metrics that measure a goal mentioned in the text (keyword match, see MEASURABLE_GOALS)."""
+        lowered = (text or "").lower()
+        found = []
+        for words, metrics in MEASURABLE_GOALS.values():
+            if any(w in lowered for w in words):
+                found += [m for m in metrics if all(m in em for em in self.metrics_by_id.values())]
+        return found
+
     def report_missing_information(self, goal, missing_information, checked_sources=None,
                                    request_issues=None, proxy_ideas=None):
         if not self.data_tools_used:
@@ -389,7 +420,30 @@ class Toolbox:
             return {"accepted": False,
                     "problems": ["Python's input check found problems in the user's request that you have not "
                                  "mentioned: " + "; ".join(not_covered) + ". List each of them in request_issues."]}
+        python_check = "not checked (v1 behaviour)"
+        if self.verify_missing:
+            missing_flags = [f for f in self.request_flags if f.startswith("missing data: ")]
+            if missing_flags:
+                python_check = "confirmed: " + "; ".join(missing_flags)
+            else:
+                found = self.metrics_for_goal(self.user_request)
+                if found:
+                    self.refused_missing_reports += 1
+                    values = {}
+                    for metric in found:
+                        values[metric] = {ev: m[metric] for ev, m in self.metrics_by_id.items()}
+                        for ev in self.metrics_by_id:
+                            self.seen_metrics.add((ev, metric))
+                    return {"accepted": False,
+                            "problems": ["The data is not missing. These recorded metrics measure this goal: "
+                                         + json.dumps(values) + ". Pick the one that fits the goal as goal_metric, "
+                                         "recommend the format of the event with the better value, and call "
+                                         "submit_proposal. If submit_proposal was refused before, read its problems: "
+                                         "they say which event did better on your goal_metric."]}
+                python_check = ("unverified: Python could not match this goal to any recorded metric, "
+                                "so a person must confirm that the data is really missing")
         self.final_result = {"kind": "missing_information",
+                             "python_check": python_check,
                              "goal": goal,
                              "missing_information": missing_information,
                              "request_issues": request_issues or [],
