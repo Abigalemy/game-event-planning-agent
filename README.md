@@ -189,7 +189,8 @@ and filed a **false** "data is missing" report, which Python accepted without a 
 | 6 new offline tests (27 total), including a replay of the failed run | `tests/test_agent.py` |
 | 12-request evaluation, v1 vs v2 | `eval_final.py`, `eval_final/` |
 | Pressure test: replay steps 1-11 of the failed run, then let the real model decide | `eval_pressure.py`, `eval_pressure/`, `eval_pressure_steps20/` |
-| Demo for the recording | `demo_failure.py` |
+| Demo for the recording (repeats the recommended format and the changes above the APPROVE prompt) | `demo_failure.py` |
+| Offline re-check of the saved runs: stricter scores, refusals, recovery, kept changes | `audit_saved_runs.py` |
 
 **Results** (qwen3:8b, local Ollama)
 
@@ -202,10 +203,20 @@ and filed a **false** "data is missing" report, which Python accepted without a 
 | Same, 20-step limit (follow-up) | 2/10 correct, 7 false reports, 1 wrong proposal | 6/10 correct, 0 false reports accepted (11 refused), 4 ran out of steps |
 
 The false report never appeared in normal runs (v1: once in 80 runs overall), so normal accuracy could not improve.
-At the failure point the difference is large: v1 always accepts the false report; v2 refused all 22 false reports, and the
-model recovered in 15 of 20 runs (the rest ran out of steps without accepting a wrong answer).
+At the failure point the difference is large: v1 always accepts the false report. Across both step limits, v2 refused all 22
+false reports, which came up in 19 of its 20 runs; 14 of those 19 runs then chose the Coin Bundle, and one more chose it without
+filing a report, so 15/20 were correct. The other 5 ran out of steps without accepting a wrong answer.
 
-The scorer checks the ending and the recommended format, not the reasoning. In 3 runs of "a bigger share of players to pay"
+**A corrected choice can keep a wrong plan.** All 15 correct v2 drafts kept the three changes from the rejected Daily First Win
+draft at step 11 (bigger first-win reward, skill matchmaking, daily reward); 14 copied them word for word, one added a
+coin-delivery fix. The model fixed only the field Python named. Rule 10 checks that an E1 comment is cited, not that the changes
+address it. This comes from one recorded failure, so it says nothing about how often it happens in normal runs.
+
+The failed trace also shows two different failure modes: at step 9 the model read $6,075 as more than $10,450; at step 11 it
+wrote that $6,075 is lower and still recommended E2.
+
+The scorer checks the ending and the recommended format, not the reasoning (for the invalid request, case 4, either ending is
+accepted). In 3 runs of "a bigger share of players to pay"
 the model used daily revenue instead of `payer_rate_during`; both favour E1, so the format was right by luck. Counting the
 metric too gives 47/48 (v1) and 46/48 (v2). In the 20-step v1 run r4 the model used `participation_rate` for a revenue goal,
 recommended E2, and passed all ten rules; v2 would accept this too. Checking that the goal metric fits the goal is the next fix.
@@ -223,6 +234,7 @@ python demo_failure.py            # failure point: v1 then v2 (about 3 minutes)
 python eval_final.py              # 96 runs (about 3 hours)
 python eval_pressure.py           # 20 runs (about 20 minutes)
 python eval_pressure.py --max-steps 20 --versions v1,v2
+python audit_saved_runs.py        # offline re-check of the stricter scores, refusals and kept changes
 ```
 
 **Limitations that remain:** the goal-to-metric map is hand-written English keywords; the model still misreads numbers
