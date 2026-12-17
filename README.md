@@ -112,7 +112,7 @@ python run_demos.py --case 2    # run one case only (about 2 minutes; used for t
 
 - The fictional data is checked for internal consistency. For example, unique participants cannot exceed active players, and daily payers must be at least as many as daily bundle buyers.
 - Tool outputs are checked against values calculated by hand from the data files.
-- The Python checks and loop rules are tested with a scripted fake model, without a GPU (21 tests in total):
+- The Python checks and loop rules are tested with a scripted fake model, without a GPU (21 tests in the mini project, 27 after the final project):
   - wrong evidence is rejected and then corrected
   - an early answer without evidence gets a reminder
   - a request for unknown event E3 and a publish attempt both return errors
@@ -195,13 +195,27 @@ and filed a **false** "data is missing" report, which Python accepted without a 
 
 | Test | v1 (mini project) | v2 (final project) |
 |---|---|---|
-| 12 requests × 4 runs (1 at T=0, 3 at T=0.6) | 48/48 correct | 48/48 correct |
+| 12 requests × 4 runs (1 at T=0, 3 at T=0.6) | 48/48 correct endings | 48/48 correct endings |
+| Same, also requiring a goal metric that fits the goal | 47/48 | 46/48 |
 | Truly missing data (installs, budget, invites): report accepted | 12/12 (unchecked) | 12/12 (confirmed) |
-| Restart at the failure point, 10 runs, 15 steps | 0/10 correct, 10/10 false report accepted | 9/10 correct, 0 false reports, 1 ran out of steps |
-| Same, 20-step limit (follow-up) | 2/10 correct, 7 false reports, 1 wrong proposal | 6/10 correct, 0 false reports, 4 ran out of steps |
+| Restart at the failure point, 10 runs, 15 steps | 0/10 correct, 10/10 false report accepted | 9/10 correct, 0 false reports accepted (11 refused), 1 ran out of steps |
+| Same, 20-step limit (follow-up) | 2/10 correct, 7 false reports, 1 wrong proposal | 6/10 correct, 0 false reports accepted (11 refused), 4 ran out of steps |
 
 The false report never appeared in normal runs (v1: once in 80 runs overall), so normal accuracy could not improve.
-At the failure point the difference is large: v1 always accepts the false report, v2 refuses it and the model recovers.
+At the failure point the difference is large: v1 always accepts the false report; v2 refused all 22 false reports, and the
+model recovered in 15 of 20 runs (the rest ran out of steps without accepting a wrong answer).
+
+The scorer checks the ending and the recommended format, not the reasoning. In 3 runs of "a bigger share of players to pay"
+the model used daily revenue instead of `payer_rate_during`; both favour E1, so the format was right by luck. Counting the
+metric too gives 47/48 (v1) and 46/48 (v2). In the 20-step v1 run r4 the model used `participation_rate` for a revenue goal,
+recommended E2, and passed all ten rules; v2 would accept this too. Checking that the goal metric fits the goal is the next fix.
+
+In the evaluation scripts the approval is simulated (`decide=lambda d: "APPROVE"`), so saved statuses read
+`APPROVED_BY_HUMAN` / `CONFIRMED_BY_HUMAN` without a real person. The scripts measure the agent and the Python checks only.
+
+**Reproducing:** the evaluation scripts resume from the JSON files already in `eval_final/`, `eval_pressure/` and
+`eval_pressure_steps20/`, so on a fresh clone they re-read the saved results without calling the model. Move those folders
+away first to run new experiments. Start Ollama (`ollama serve`, or open the app) before any live run.
 
 ```bash
 python tests/test_agent.py        # 27 offline tests
@@ -212,5 +226,6 @@ python eval_pressure.py --max-steps 20 --versions v1,v2
 ```
 
 **Limitations that remain:** the goal-to-metric map is hand-written English keywords; the model still misreads numbers
-sometimes (the checks contain the damage, they do not fix the model); free-text suggestions such as a price are not checked;
+sometimes (the checks contain the damage, they do not fix the model); free-text suggestions such as a price, and the model's closing text, are not checked (one v2 budget run was correctly
+confirmed as missing data, but its closing text still suggested E2 "because it earns less per day");
 the data has only two events.
