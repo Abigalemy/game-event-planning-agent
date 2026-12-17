@@ -28,8 +28,24 @@ def show(version):
     for record in run["trace"]:
         if record["step"] >= 9:
             print_step(record)
-    run = human_review(run, review_reports=(version == "v2"))
-    print("\nRESULT (" + version + "):", classify(run))
+    run = human_review(run, decide=ask_reviewer, review_reports=(version == "v2"))
+    result = run.get("final_result") or {}
+    status = result.get("draft", result).get("status", "")
+    print("\nRESULT (" + version + "):", classify(run) + (" | " + status if status else ""))
+
+
+def ask_reviewer(item):
+    """Repeat the parts a reviewer must judge right above the prompt, so nobody has to scroll."""
+    print("\n--- For the reviewer ---")
+    if "recommended_format" in item:
+        print("Recommended format:", item["recommended_format"], "(" + str(item.get("format_name", "")) + ")")
+        print("Suggested changes:")
+        for change in item.get("changes", []):
+            print("  - " + change)
+        return input("Type APPROVE to accept this draft for planning, anything else to reject: ")
+    print("Missing information:", "; ".join(item.get("missing_information", [])))
+    print("Python check:", item.get("python_check", ""))
+    return input("Type APPROVE if the data is really missing, anything else to reject the report: ")
 
 
 if __name__ == "__main__":
